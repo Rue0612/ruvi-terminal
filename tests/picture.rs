@@ -12,6 +12,7 @@ const COLS: usize = 100;
 const ROWS: usize = 28;
 /// What would spoil a picture, had the user set it.
 const SETTINGS: &str = "\
+    no_such_setting = true\n\
     [window]\n\
     padding = { x = 30, y = 30 }\n\
     position = { x = 50, y = 50 }\n\

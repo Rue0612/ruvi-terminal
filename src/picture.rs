@@ -59,8 +59,6 @@ const SETTINGS: &[&str] = &[
     "window.opacity=1.0",
     "cursor.unfocused_hollow=false",
     "cursor.style.blinking='Never'",
-    "general.live_config_reload=false",
-    "general.ipc_socket=false",
 ];
 
 /// A program that ends when this is dropped.
@@ -107,7 +105,7 @@ pub fn draw(
     writeln!(output, "{}", base64::encode(&png)).map_err(broken)
 }
 
-/// Shows the file [`TO_SHOW`] of `dir` in the terminal that this runs in, and
+/// Shows the file `screen` of `dir` in the terminal that this runs in, and
 /// writes how big the window is once all is there. Stays until it is killed.
 ///
 /// # Errors
@@ -125,7 +123,8 @@ pub fn show(dir: &Path) -> io::Result<()> {
     let size = tcgetwinsize(&input)?;
     // In one step, so nobody reads half of it.
     let part = dir.join("area.part");
-    fs::write(&part, format!("{} {}", size.ws_xpixel, size.ws_ypixel))?;
+    let numbers = [size.ws_col, size.ws_row, size.ws_xpixel, size.ws_ypixel];
+    fs::write(&part, numbers.map(|number| number.to_string()).join(" "))?;
     fs::rename(part, dir.join(AREA))?;
     loop {
         std::thread::park();
@@ -165,6 +164,8 @@ fn open_window(launcher: &Path, dir: &Path, display: &str) -> Result<Running, St
         .into(),
     );
     let mut command = Command::new("alacritty");
+    // Its warnings, such as an old setting, would take rows of the window.
+    command.arg("-qq");
     for option in options {
         command.arg("-o").arg(option);
     }
@@ -200,17 +201,28 @@ fn wait_for_window(window: &mut Running, dir: &Path) -> Result<Area, String> {
     let until = Instant::now() + WINDOW_LIMIT;
     loop {
         if let Ok(size) = fs::read_to_string(dir.join(AREA)) {
-            let mut sides = size.split(' ').map(str::parse::<usize>);
-            let (Some(Ok(width)), Some(Ok(height))) = (sides.next(), sides.next()) else {
-                return Err("alacritty doesn't say how big its window is".to_owned());
-            };
-            return Ok(Area { width, height });
+            return area_of(&size);
         }
         check_running(window, dir)?;
         if Instant::now() >= until {
             return Err("alacritty shows nothing".to_owned());
         }
         std::thread::sleep(LOOK_AGAIN);
+    }
+}
+
+/// Reads what [`show`] wrote: columns, rows, width and height.
+fn area_of(size: &str) -> Result<Area, String> {
+    let numbers: Result<Vec<usize>, _> = size.split(' ').map(str::parse).collect();
+    match numbers.as_deref() {
+        Ok(&[cols, rows, width, height])
+            if (cols, rows) == (SIZE.cols.into(), SIZE.rows.into()) =>
+        {
+            Ok(Area { width, height })
+        }
+        _ => Err(format!(
+            "alacritty opened a window of another size: `{size}`"
+        )),
     }
 }
 
@@ -290,7 +302,16 @@ fn to_png(frame: &Frame) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::why_it_ended;
+    use super::{area_of, why_it_ended};
+
+    #[test]
+    fn a_window_of_another_size_is_refused() {
+        let area = area_of("100 28 900 504").unwrap();
+        assert_eq!((area.width, area.height), (900, 504));
+        for wrong in ["100 26 900 468", "100 28 900", ""] {
+            area_of(wrong).unwrap_err();
+        }
+    }
 
     #[test]
     fn the_last_words_of_the_terminal_say_why_it_ended() {
