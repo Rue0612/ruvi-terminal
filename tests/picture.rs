@@ -2,6 +2,7 @@
 //! unless `RUVI_REQUIRE_ALL_TESTS` is set, as in CI.
 
 use std::io::{Read as _, Write as _};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::{env, fs};
@@ -142,13 +143,34 @@ fn it_looks_as_the_user_set_it() {
     assert_eq!(color(27, 99), [0, 0xff, 0], "the user's cursor");
 }
 
+/// Files of an earlier picture don't stand for a window that never came.
+#[test]
+fn a_terminal_that_ends_is_no_picture() {
+    if !can_draw() {
+        return;
+    }
+    let home = Home::new("ends");
+    fs::write(home.0.join("tmp/area"), "80 28").unwrap();
+    let broken = home.0.join("alacritty");
+    fs::write(&broken, "#!/bin/sh\necho 'no display' >&2\nexit 1\n").unwrap();
+    fs::set_permissions(&broken, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut path = home.0.clone().into_os_string();
+    path.push(":");
+    path.push(env::var_os("PATH").unwrap());
+    let drawn = home.draw("x", Some(Path::new(&path)));
+    assert!(!drawn.status.success());
+    let why = String::from_utf8_lossy(&drawn.stderr);
+    assert!(why.ends_with("showed anything: no display\n"), "{why}");
+}
+
 #[test]
 fn an_empty_screen_is_a_picture_too() {
     if !can_draw() {
         return;
     }
     let drawn = Home::new("empty").draw("\x1b[?25l", None);
-    assert!(drawn.status.success());
+    let why = String::from_utf8_lossy(&drawn.stderr);
+    assert!(drawn.status.success(), "{why}");
     let (pixels, _) = pixels(&drawn.stdout);
     let (pixels, _) = pixels.as_chunks::<3>();
     assert!(pixels.iter().all(|pixel| *pixel == [0x10, 0x20, 0x30]));

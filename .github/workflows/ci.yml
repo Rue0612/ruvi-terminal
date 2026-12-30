@@ -86,7 +86,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
-            alacritty ffmpeg fonts-dejavu-core libgl1-mesa-dri xvfb
+            alacritty ffmpeg fonts-dejavu-core libegl-mesa0 libegl1 libgl1 \
+            libgl1-mesa-dri libgles2 libglx-mesa0 libxcursor1 libxi6 libxkbcommon-x11-0 xvfb
       - name: Test
         env:
           RUVI_REQUIRE_ALL_TESTS: "1"

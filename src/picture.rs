@@ -34,6 +34,12 @@ const WINDOW_LIMIT: Duration = Duration::from_secs(10);
 const STILL: Duration = Duration::from_millis(80);
 /// Longest wait for a window of one color only: it may be all there is.
 const BLANK_LIMIT: Duration = Duration::from_secs(1);
+/// The file with what to show.
+const TO_SHOW: &str = "screen";
+/// The file that says how big the window is, once all is there.
+const AREA: &str = "area";
+/// The file with what Alacritty complains about.
+const COMPLAINTS: &str = "complaints";
 /// Time between two looks.
 const LOOK_AGAIN: Duration = Duration::from_millis(10);
 /// Asks the terminal where the cursor is. The answer comes once it read
@@ -84,17 +90,24 @@ pub fn draw(
     screen.feed(&text);
     let dir = std::env::temp_dir();
     let broken = |err: io::Error| format!("can't draw: {err}");
-    fs::write(dir.join("screen"), screen.redraw()).map_err(broken)?;
+    fs::write(dir.join(TO_SHOW), screen.redraw()).map_err(broken)?;
+    // One from before would stand for a window that isn't there.
+    if let Err(err) = fs::remove_file(dir.join(AREA))
+        && err.kind() != io::ErrorKind::NotFound
+    {
+        return Err(broken(err));
+    }
 
     let (_display, name) = open_display(&dir)?;
     let mut window = open_window(launcher, &dir, &name)?;
-    let area = wait_for_window(&mut window, &dir.join("area"))?;
+    let area = wait_for_window(&mut window, &dir)?;
     let frame = wait_for_picture(&dir, area)?;
+    check_running(&mut window, &dir)?;
     let png = to_png(&frame)?;
     writeln!(output, "{}", base64::encode(&png)).map_err(broken)
 }
 
-/// Shows the file `screen` of `dir` in the terminal that this runs in, and
+/// Shows the file [`TO_SHOW`] of `dir` in the terminal that this runs in, and
 /// writes how big the window is once all is there. Stays until it is killed.
 ///
 /// # Errors
@@ -104,7 +117,7 @@ pub fn show(dir: &Path) -> io::Result<()> {
     let mut raw = tcgetattr(&input)?;
     raw.make_raw();
     tcsetattr(&input, OptionalActions::Now, &raw)?;
-    output.write_all(&fs::read(dir.join("screen"))?)?;
+    output.write_all(&fs::read(dir.join(TO_SHOW))?)?;
     output.write_all(ASK)?;
     output.flush()?;
     let mut answer = Vec::new();
@@ -113,7 +126,7 @@ pub fn show(dir: &Path) -> io::Result<()> {
     // In one step, so nobody reads half of it.
     let part = dir.join("area.part");
     fs::write(&part, format!("{} {}", size.ws_xpixel, size.ws_ypixel))?;
-    fs::rename(part, dir.join("area"))?;
+    fs::rename(part, dir.join(AREA))?;
     loop {
         std::thread::park();
     }
@@ -128,7 +141,8 @@ fn open_display(dir: &Path) -> Result<(Running, String), String> {
         .arg(format!("{width}x{height}x24"))
         .arg("-fbdir")
         .arg(dir)
-        .stdout(Stdio::piped());
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
     let mut display = start(&mut command, "Xvfb", "the hidden display")?;
     let mut number = String::new();
     let output = display.0.stdout.take().map(BufReader::new);
@@ -140,6 +154,8 @@ fn open_display(dir: &Path) -> Result<(Running, String), String> {
 }
 
 fn open_window(launcher: &Path, dir: &Path, display: &str) -> Result<Running, String> {
+    let complaints = fs::File::create(dir.join(COMPLAINTS));
+    let complaints = complaints.map_err(|err| format!("can't draw: {err}"))?;
     let mut options: Vec<OsString> = SETTINGS.iter().map(OsString::from).collect();
     options.push(
         format!(
@@ -160,12 +176,13 @@ fn open_window(launcher: &Path, dir: &Path, display: &str) -> Result<Running, St
         .env("LIBGL_ALWAYS_SOFTWARE", "1")
         .env("WINIT_X11_SCALE_FACTOR", "1")
         .env("XDG_CACHE_HOME", dir)
-        .stdout(Stdio::null());
+        .stdout(Stdio::null())
+        .stderr(complaints);
     start(&mut command, "alacritty", "the terminal")
 }
 
 fn start(command: &mut Command, name: &str, what: &str) -> Result<Running, String> {
-    let child = command.stderr(Stdio::null()).spawn();
+    let child = command.spawn();
     child.map(Running).map_err(|err| missing(name, what, &err))
 }
 
@@ -179,24 +196,40 @@ fn missing(name: &str, what: &str, err: &io::Error) -> String {
 
 /// Waits until the window has everything, and gives the part of the display
 /// that it covers.
-fn wait_for_window(window: &mut Running, file: &Path) -> Result<Area, String> {
+fn wait_for_window(window: &mut Running, dir: &Path) -> Result<Area, String> {
     let until = Instant::now() + WINDOW_LIMIT;
     loop {
-        if let Ok(size) = fs::read_to_string(file) {
+        if let Ok(size) = fs::read_to_string(dir.join(AREA)) {
             let mut sides = size.split(' ').map(str::parse::<usize>);
             let (Some(Ok(width)), Some(Ok(height))) = (sides.next(), sides.next()) else {
                 return Err("alacritty doesn't say how big its window is".to_owned());
             };
             return Ok(Area { width, height });
         }
-        if !matches!(window.0.try_wait(), Ok(None)) {
-            return Err("alacritty ended before it showed anything".to_owned());
-        }
+        check_running(window, dir)?;
         if Instant::now() >= until {
             return Err("alacritty shows nothing".to_owned());
         }
         std::thread::sleep(LOOK_AGAIN);
     }
+}
+
+/// Refuses a picture without its window.
+fn check_running(window: &mut Running, dir: &Path) -> Result<(), String> {
+    if matches!(window.0.try_wait(), Ok(None)) {
+        return Ok(());
+    }
+    let said = fs::read(dir.join(COMPLAINTS)).unwrap_or_default();
+    Err(why_it_ended(&String::from_utf8_lossy(&said)))
+}
+
+/// Alacritty's last words are why it ended.
+fn why_it_ended(said: &str) -> String {
+    let ended = "alacritty ended before it showed anything";
+    // A crash ends with a note for developers.
+    let mut lines = said.lines().map(str::trim).rev();
+    let last = lines.find(|line| !line.is_empty() && !line.starts_with("note:"));
+    last.map_or_else(|| ended.to_owned(), |last| format!("{ended}: {last}"))
 }
 
 /// Reads the display until the window is done drawing.
@@ -234,7 +267,8 @@ fn to_png(frame: &Frame) -> Result<Vec<u8>, String> {
         .args(["-frames:v", "1", "-pix_fmt", "rgb24"])
         .args(["-c:v", "png", "-f", "image2pipe", "pipe:1"])
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped());
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
     let mut ffmpeg = start(&mut command, "ffmpeg", "which writes the picture")?;
     let failed = |err: io::Error| format!("ffmpeg can't write the picture: {err}");
     let (input, output) = (ffmpeg.0.stdin.take(), ffmpeg.0.stdout.take());
@@ -251,5 +285,18 @@ fn to_png(frame: &Frame) -> Result<Vec<u8>, String> {
         Ok(png)
     } else {
         Err("ffmpeg wrote no picture".to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::why_it_ended;
+
+    #[test]
+    fn the_last_words_of_the_terminal_say_why_it_ended() {
+        let ended = "alacritty ended before it showed anything";
+        assert_eq!(why_it_ended("\n"), ended);
+        let why = why_it_ended("[warn] old setting\nError: no display\nnote: more\n\n");
+        assert_eq!(why, format!("{ended}: Error: no display"));
     }
 }
