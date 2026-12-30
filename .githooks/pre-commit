@@ -1,0 +1,37 @@
+#!/bin/sh
+# Opt-in pre-commit hook for ruvi-terminal.
+# Runs fast checks (formatting, 500-line Rust file-size limit, strict clippy).
+#
+# Install a copy, and again after a change you have read:
+#   install -m 755 .githooks/pre-commit "$(git rev-parse --git-path hooks)/pre-commit"
+# Never point `core.hooksPath` here: Git would run every hook that a branch
+# you check out brings, such as `post-checkout`, before you read it.
+# If you previously enabled `core.hooksPath`, unset it first:
+#   git config --unset core.hooksPath
+
+set -eu
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+printf '[pre-commit] Checking formatting (cargo fmt --all --check)...\n'
+cargo fmt --all --check
+
+printf '[pre-commit] Checking Rust file-size limits (<= 500 lines, AGENTS.md rule 9)...\n'
+git ls-files '*.rs' | (
+  status=0
+  while IFS= read -r file; do
+    [ -f "$file" ] || continue
+    lines="$(wc -l < "$file" | tr -d '[:space:]')"
+    if [ "$lines" -gt 500 ]; then
+      printf 'error: %s: %s lines (limit 500; AGENTS.md rule 9)\n' "$file" "$lines" >&2
+      status=1
+    fi
+  done
+  exit "$status"
+)
+
+printf '[pre-commit] Running clippy (strict, -D warnings)...\n'
+cargo clippy --all-targets --locked -- -D warnings
+
+printf '[pre-commit] All fast checks passed.\n'
