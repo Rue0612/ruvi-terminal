@@ -188,6 +188,8 @@ impl Session {
         };
         let mut until = Instant::now() + limit;
         let mut has_spoken = !is_new;
+        // Quiet while keys are still on their way.
+        let mut is_resting = false;
         // A text that was there before counts only if it stays.
         let mut was_missing = text.is_some_and(|text| !self.screen.contains(text));
         let mut has_come = text.is_none();
@@ -196,6 +198,7 @@ impl Session {
             let screen = &mut self.screen;
             let pause = self.program.read(QUIET, left, |bytes| {
                 has_spoken = true;
+                is_resting = false;
                 let answer = screen.feed(bytes);
                 let is_there = text.is_none_or(|text| screen.contains(text));
                 was_missing |= !is_there;
@@ -207,18 +210,23 @@ impl Session {
                     until = until.min(Instant::now() + REST_LIMIT);
                 }
                 Pause::Quiet => {
+                    is_resting = true;
                     // It may hold back a picture that it never ends.
                     let answer = self.screen.settle();
-                    let _ = self.program.send(answer);
+                    let _ = self.program.send(vec![answer]);
                     let is_there = has_come || text.is_some_and(|text| self.screen.contains(text));
-                    if has_spoken && is_there {
+                    if has_spoken && is_there && !self.program.is_sending() {
                         return Wait::Done;
                     }
                 }
                 Pause::Limit => {
                     let is_there = has_come || text.is_some_and(|text| self.screen.contains(text));
                     let is_done = has_spoken && is_there;
-                    return if is_done { Wait::Busy } else { Wait::Missing };
+                    return match (is_done, is_resting) {
+                        (false, _) => Wait::Missing,
+                        (true, false) => Wait::Busy,
+                        (true, true) => Wait::Done,
+                    };
                 }
                 Pause::Ended => {
                     self.screen.settle();
@@ -245,8 +253,8 @@ impl Session {
             (Wait::Busy, _) => answer.push_str("The screen still changes.\n"),
             (Wait::Done, _) => {}
         }
-        if wait != Wait::Ended && self.program.is_stuck() {
-            answer.push_str("The program didn't read all keys yet.\n");
+        if wait != Wait::Ended && self.program.is_sending() {
+            answer.push_str("The program didn't get all keys yet.\n");
         }
         let rows = self.screen.rows();
         let whole = show == Show::Whole || wait == Wait::Ended;

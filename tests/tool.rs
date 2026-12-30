@@ -147,8 +147,34 @@ fn a_program_that_reads_no_keys_is_told() {
     let keys = json!({"action": "keys", "keys": "a".repeat(4096)});
     // The system keeps some keys for the program: 64 KiB on Linux.
     let is_told = (0..40)
-        .any(|_| said(&mut tool, &keys).starts_with("The program didn't read all keys yet.\n"));
+        .any(|_| said(&mut tool, &keys).starts_with("The program didn't get all keys yet.\n"));
     assert!(is_told);
+}
+
+/// Bytes that come together after `Esc` mean `Alt`, so a program must be able
+/// to read `Esc` alone.
+#[test]
+fn escape_reaches_the_program_before_the_next_key() {
+    let read = "stty raw -echo; echo; dd bs=64 count=1 2>/dev/null | wc -c; sleep 60";
+    let project = Project::new("escape", &[("read", read)]);
+    let mut tool = project.tool();
+    said(&mut tool, &json!({"action": "open", "program": "read"}));
+    let changes = said(
+        &mut tool,
+        &json!({"action": "keys", "keys": "a<Esc>:w<CR>"}),
+    );
+    assert!(changes.starts_with("2|2\n"), "{changes}");
+}
+
+/// Its pauses take longer than a screen needs to count as quiet.
+#[test]
+fn an_answer_waits_until_all_keys_are_sent() {
+    let project = Project::new("many", &[("cat", "stty raw -echo; echo ready; cat")]);
+    let mut tool = project.tool();
+    said(&mut tool, &json!({"action": "open", "program": "cat"}));
+    let keys = format!("{}end", "<Esc>".repeat(5));
+    let changes = said(&mut tool, &json!({"action": "keys", "keys": keys}));
+    assert!(changes.contains("nd\n"), "{changes}");
 }
 
 #[test]

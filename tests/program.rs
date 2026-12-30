@@ -47,7 +47,7 @@ fn a_program_has_a_terminal_of_the_size_and_gets_keys() {
     let program = sh("stty size; : </dev/tty && read -r x && echo got $x; exit 3");
     let (pause, seen) = wait_for(&program, "28 100");
     assert_eq!(pause, Pause::Found, "{seen}");
-    assert!(program.send(b"key\r".to_vec()));
+    assert!(program.send(vec![b"key\r".to_vec()]));
     assert_eq!(wait_for(&program, "got key").0, Pause::Found);
     assert_eq!(wait_for(&program, "never").0, Pause::Ended);
     assert_eq!(program.exit_code(LIMIT), Some(3));
@@ -122,9 +122,9 @@ fn a_program_that_reads_nothing_holds_nobody_up() {
     let program = sh("stty raw -echo; echo ready; sleep 60");
     wait_for(&program, "ready");
     let start = Instant::now();
-    assert!(program.send(b"a".to_vec()));
-    while program.send(vec![b'a'; 4096]) {}
-    assert!(program.is_stuck());
+    assert!(program.send(vec![b"a".to_vec()]));
+    while program.send(vec![vec![b'a'; 4096]]) {}
+    assert!(program.is_sending());
     drop(program);
     assert!(start.elapsed() < LIMIT);
 }

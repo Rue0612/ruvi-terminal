@@ -9,6 +9,7 @@ Accepted, 2026-12-30
 - **The screen is always 100 by 28,** and comes as numbered rows without the empty ones. `keys` shows only the rows that changed since the agent last looked.
 - **An answer comes when the screen rests** for 300 ms. After `open`, the program must have shown something first: keys sent before that get lost.
 - **`wait_for` waits for a text,** up to 30 seconds. One that was on the screen before the keys counts only if it stays there. It is a text in one row, not a pattern.
+- **`Esc` goes alone.** The next key waits 120 ms: bytes that come together with it mean `Alt`, and a person always leaves a gap.
 - **Nothing waits without a limit.** Keys go to the program from a thread of their own, so one that never reads them holds nobody up, and the agent is told.
 
 **Why:** over ten steps the changed rows cost about 1,400 tokens, and whole screens 3,500. A quiet screen alone doesn't say that a program is done, and only the agent knows what should come next.
