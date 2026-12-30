@@ -15,7 +15,6 @@ Accepted, 2026-12-30
 - It brings about 25 small libraries. All of them offer MIT or Apache-2.0.
 - Some of them are for starting programs and reading events, which this tool doesn't use.
 - A process that leaves the program's group doesn't end with it. It ends with the harness's sandbox.
-- A program that never reads its keys can still hold up the one who sends them. The actions for agents need a limit there.
 
 **Rejected:**
 - Zed's copy of the library: it differs only in how it starts a program.

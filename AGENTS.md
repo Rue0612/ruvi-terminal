@@ -1,6 +1,6 @@
 # Ruvi Terminal Agent Guidelines
 
-Read `README.md` and `docs/decisions/` before changing an area. Code cites these rule numbers: never renumber them.
+Read `README.md`, `ruvi-sidecar.toml` and `docs/decisions/` before changing an area. Code cites these rule numbers: never renumber them.
 
 ## Rules
 

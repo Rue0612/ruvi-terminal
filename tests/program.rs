@@ -20,7 +20,7 @@ fn sh(script: &str) -> Program {
 }
 
 /// Reads until `text` was seen, and answers nothing.
-fn wait_for(program: &mut Program, text: &str) -> (Pause, String) {
+fn wait_for(program: &Program, text: &str) -> (Pause, String) {
     let mut seen = String::new();
     let pause = program.read(QUIET, LIMIT, |bytes| {
         seen.push_str(&String::from_utf8_lossy(bytes));
@@ -44,18 +44,18 @@ fn wait_for_end(pid: &str) {
 
 #[test]
 fn a_program_has_a_terminal_of_the_size_and_gets_keys() {
-    let mut program = sh("stty size; : </dev/tty && read -r x && echo got $x; exit 3");
-    let (pause, seen) = wait_for(&mut program, "28 100");
+    let program = sh("stty size; : </dev/tty && read -r x && echo got $x; exit 3");
+    let (pause, seen) = wait_for(&program, "28 100");
     assert_eq!(pause, Pause::Found, "{seen}");
-    program.send(b"key\r").unwrap();
-    assert_eq!(wait_for(&mut program, "got key").0, Pause::Found);
-    assert_eq!(wait_for(&mut program, "never").0, Pause::Ended);
+    assert!(program.send(b"key\r".to_vec()));
+    assert_eq!(wait_for(&program, "got key").0, Pause::Found);
+    assert_eq!(wait_for(&program, "never").0, Pause::Ended);
     assert_eq!(program.exit_code(LIMIT), Some(3));
 }
 
 #[test]
 fn an_answer_goes_back_to_the_program() {
-    let mut program = sh("stty raw -echo; printf ask; head -c 3; sleep 60");
+    let program = sh("stty raw -echo; printf ask; head -c 3; sleep 60");
     let mut seen = String::new();
     let pause = program.read(QUIET, LIMIT, |bytes| {
         seen.push_str(&String::from_utf8_lossy(bytes));
@@ -71,12 +71,12 @@ fn an_answer_goes_back_to_the_program() {
 #[test]
 fn reading_stops_when_it_is_quiet_or_never_is() {
     let short = Duration::from_millis(300);
-    let mut program = sh("echo hi; sleep 60");
+    let program = sh("echo hi; sleep 60");
     assert_eq!(
         program.read(short, LIMIT, |_| (false, vec![])),
         Pause::Quiet
     );
-    let mut program = sh("while :; do echo hi; done");
+    let program = sh("while :; do echo hi; done");
     assert_eq!(
         program.read(QUIET, short, |_| (false, vec![])),
         Pause::Limit
@@ -85,8 +85,8 @@ fn reading_stops_when_it_is_quiet_or_never_is() {
 
 #[test]
 fn closing_ends_the_program_and_what_it_started() {
-    let mut program = sh("trap '' HUP TERM; sleep 60 & echo pid $! end; wait");
-    let (_, seen) = wait_for(&mut program, "end");
+    let program = sh("trap '' HUP TERM; sleep 60 & echo pid $! end; wait");
+    let (_, seen) = wait_for(&program, "end");
     let pid = seen.split_whitespace().nth(1).unwrap().to_owned();
     drop(program);
     wait_for_end(&pid);
@@ -94,8 +94,8 @@ fn closing_ends_the_program_and_what_it_started() {
 
 #[test]
 fn a_program_that_only_left_its_terminal_is_not_waited_for() {
-    let mut program = sh("exec sleep 60 </dev/null >/dev/null 2>&1");
-    assert_eq!(wait_for(&mut program, "never").0, Pause::Ended);
+    let program = sh("exec sleep 60 </dev/null >/dev/null 2>&1");
+    assert_eq!(wait_for(&program, "never").0, Pause::Ended);
     let start = Instant::now();
     assert_eq!(program.exit_code(Duration::from_millis(100)), None);
     assert!(start.elapsed() < LIMIT);
@@ -104,11 +104,11 @@ fn a_program_that_only_left_its_terminal_is_not_waited_for() {
 /// Its number must stay taken, or `Drop` could end a group of someone else.
 #[test]
 fn asking_how_it_ended_keeps_its_group_to_end() {
-    let mut program = sh(
+    let program = sh(
         "trap '' HUP TERM; (exec sleep 60 </dev/null >/dev/null 2>&1) & \
         echo pid $! end; exit 3",
     );
-    let (_, seen) = wait_for(&mut program, "end");
+    let (_, seen) = wait_for(&program, "end");
     let pid = seen.split_whitespace().nth(1).unwrap().to_owned();
     assert_eq!(program.exit_code(LIMIT), Some(3));
     assert_eq!(program.exit_code(LIMIT), Some(3));
@@ -118,9 +118,21 @@ fn asking_how_it_ended_keeps_its_group_to_end() {
 }
 
 #[test]
+fn a_program_that_reads_nothing_holds_nobody_up() {
+    let program = sh("stty raw -echo; echo ready; sleep 60");
+    wait_for(&program, "ready");
+    let start = Instant::now();
+    assert!(program.send(b"a".to_vec()));
+    while program.send(vec![b'a'; 4096]) {}
+    assert!(program.is_stuck());
+    drop(program);
+    assert!(start.elapsed() < LIMIT);
+}
+
+#[test]
 fn a_program_that_is_not_there_says_so() {
     let launcher = Path::new(env!("CARGO_BIN_EXE_ruvi-terminal"));
-    let mut program = Program::open(launcher, OsStr::new("/no/such"), &[], SIZE).unwrap();
-    let (pause, seen) = wait_for(&mut program, "No such file");
+    let program = Program::open(launcher, OsStr::new("/no/such"), &[], SIZE).unwrap();
+    let (pause, seen) = wait_for(&program, "No such file");
     assert_eq!(pause, Pause::Found, "{seen}");
 }

@@ -1,0 +1,53 @@
+# Read by Ruvi and ruvi-harness, so a user only lists the tool:
+#
+#   [plugin.ruvi-harness.config.tools.terminal]
+#   url     = "https://github.com/Rue0612/ruvi-terminal"
+#   version = "0.1"
+#   allow   = ["terminal", "run-project"]
+#
+# `ruvi --sync` downloads this release's executable, checks it against
+# SHA256SUMS and pins it in packages.lock (ruvi decision 0025). The release
+# workflow fails if it builds anything not listed in `[release.assets]`, or
+# misses anything that is.
+
+[sidecar]
+executable = "ruvi-terminal"
+
+[release.assets]
+x86_64-linux = "ruvi-terminal-x86_64-linux"
+
+# What agents are told, in every conversation: keep it short (ruvi-harness
+# decision 0114).
+[tool]
+name = "terminal"
+description = """
+Tries a program with a screen that this project builds, in a terminal of 100 columns and 28 rows.
+Build it first. `open` starts it and `screen` shows it, as `row|text` without the empty rows. `keys` presses keys and shows only the rows that changed. `close` ends it, and so does opening another or the end of your turn.
+Set `wait_for` whenever you know what comes next: without it, the answer comes once the screen rests for a moment."""
+needs = ["terminal", "run-project"]
+
+[tool.input_schema]
+type = "object"
+required = ["action"]
+additionalProperties = false
+
+[tool.input_schema.properties.action]
+type = "string"
+enum = ["open", "keys", "screen", "close"]
+
+[tool.input_schema.properties.program]
+type = "string"
+description = "open: name of the program, without a path"
+
+[tool.input_schema.properties.args]
+type = "array"
+items = { type = "string" }
+description = "open: its arguments"
+
+[tool.input_schema.properties.keys]
+type = "string"
+description = "keys: as in Vim, such as `ihello<Esc>:w<CR>`, `<C-w>`, `<S-Tab>`, `<Up>`; `<lt>` is the character <"
+
+[tool.input_schema.properties.wait_for]
+type = "string"
+description = "open, keys, screen: answer once this text is in a row, or after 30 seconds"
