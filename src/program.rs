@@ -6,7 +6,9 @@ use std::io::{self, Read as _, Write as _};
 use std::os::unix::process::CommandExt as _;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::time::{Duration, Instant};
 
 use rustix::process::{
@@ -23,6 +25,8 @@ pub const INSIDE: &str = "--inside";
 const READ_LEN: usize = 1024;
 /// Reads that wait to be used. The program waits when there are more.
 const MAX_WAITING: usize = 64;
+/// Texts that wait until the program reads what came before them.
+const MAX_UNREAD: usize = 16;
 
 /// Time between two looks at whether the program ended.
 const LOOK_AGAIN: Duration = Duration::from_millis(5);
@@ -52,7 +56,8 @@ pub enum Pause {
 #[derive(Debug)]
 pub struct Program {
     child: Child,
-    terminal: File,
+    input: SyncSender<Vec<u8>>,
+    unread: Arc<AtomicUsize>,
     output: Receiver<Vec<u8>>,
 }
 
@@ -91,44 +96,42 @@ impl Program {
             .stderr(Stdio::null())
             .spawn()?;
         let terminal = File::from(terminal);
-        let mut reader = terminal.try_clone()?;
-        let (sender, output) = sync_channel(MAX_WAITING);
-        std::thread::spawn(move || {
-            let mut buffer = [0; READ_LEN];
-            loop {
-                match reader.read(&mut buffer) {
-                    Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
-                    // The program's side of a terminal that nobody holds
-                    // reads as an error.
-                    Ok(0) | Err(_) => break,
-                    Ok(len) => {
-                        if sender.send(buffer[..len].to_vec()).is_err() {
-                            break;
-                        }
-                    }
-                }
-            }
-        });
+        let output = read_all(terminal.try_clone()?);
+        let unread = Arc::default();
         Ok(Self {
             child,
-            terminal,
+            input: write_all(terminal, Arc::clone(&unread)),
+            unread,
             output,
         })
     }
 
-    /// Sends `bytes` as if they were typed.
-    ///
-    /// # Errors
-    /// The program ended.
-    pub fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.terminal.write_all(bytes)
+    /// Sends `bytes` as if they were typed, without waiting until the program
+    /// reads them. `false` when too much waits already.
+    #[must_use]
+    pub fn send(&self, bytes: Vec<u8>) -> bool {
+        if bytes.is_empty() {
+            return true;
+        }
+        self.unread.fetch_add(1, Ordering::SeqCst);
+        let sent = self.input.try_send(bytes).is_ok();
+        if !sent {
+            self.unread.fetch_sub(1, Ordering::SeqCst);
+        }
+        sent
+    }
+
+    /// Whether the terminal is full of keys that the program doesn't read.
+    #[must_use]
+    pub fn is_stuck(&self) -> bool {
+        self.unread.load(Ordering::SeqCst) > 0
     }
 
     /// Passes what the program writes to `read`, until that says it has
     /// enough, or nothing comes for `quiet`, or `limit` is over. What `read`
     /// returns as an answer goes back to the program.
     pub fn read(
-        &mut self,
+        &self,
         quiet: Duration,
         limit: Duration,
         mut read: impl FnMut(&[u8]) -> (bool, Vec<u8>),
@@ -142,8 +145,8 @@ impl Program {
             match self.output.recv_timeout(quiet.min(left)) {
                 Ok(bytes) => {
                     let (found, answer) = read(&bytes);
-                    // A program that ended needs no answer: the next read says so.
-                    let _ = self.terminal.write_all(&answer);
+                    // One that ended or reads nothing needs no answer.
+                    let _ = self.send(answer);
                     if found {
                         return Pause::Found;
                     }
@@ -191,6 +194,43 @@ impl Drop for Program {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// Reads `terminal` in a thread of its own, until nobody holds the program's
+/// side.
+fn read_all(mut terminal: File) -> Receiver<Vec<u8>> {
+    let (sender, output) = sync_channel(MAX_WAITING);
+    std::thread::spawn(move || {
+        let mut buffer = [0; READ_LEN];
+        loop {
+            match terminal.read(&mut buffer) {
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+                // A terminal that nobody holds reads as an error.
+                Ok(0) | Err(_) => break,
+                Ok(len) => {
+                    if sender.send(buffer[..len].to_vec()).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    output
+}
+
+/// Writes to `terminal` in a thread of its own: a program that reads nothing
+/// holds that thread and nobody else.
+fn write_all(mut terminal: File, unread: Arc<AtomicUsize>) -> SyncSender<Vec<u8>> {
+    let (input, texts) = sync_channel::<Vec<u8>>(MAX_UNREAD);
+    std::thread::spawn(move || {
+        for text in texts {
+            if terminal.write_all(&text).is_err() {
+                break;
+            }
+            unread.fetch_sub(1, Ordering::SeqCst);
+        }
+    });
+    input
 }
 
 /// Takes the terminal at `args[0]` and becomes the program after it. Returns

@@ -1,6 +1,7 @@
 //! What the screen of a program shows. The only file that knows the library
 //! that follows a terminal's escape sequences.
 
+use std::fmt;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
@@ -46,6 +47,12 @@ impl EventListener for Asked {
     fn send_event(&self, event: Event) {
         // The receiver lives as long as the screen.
         let _ = self.0.send(event);
+    }
+}
+
+impl fmt::Debug for Screen {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Screen").finish_non_exhaustive()
     }
 }
 
@@ -109,6 +116,12 @@ impl Screen {
     #[must_use]
     pub fn rows(&self) -> Vec<String> {
         (0..self.size.rows).map(|row| self.row(row)).collect()
+    }
+
+    /// Whether a row has `text`.
+    #[must_use]
+    pub fn contains(&self, text: &str) -> bool {
+        (0..self.size.rows).any(|row| self.row(row).contains(text))
     }
 
     fn row(&self, row: u16) -> String {
