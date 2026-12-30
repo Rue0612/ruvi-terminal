@@ -1,0 +1,32 @@
+[package]
+name = "ruvi-terminal"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.89"
+description = "Lets a coding agent of Ruvi's harness try programs with a screen: open one, press keys and see it"
+repository = "https://github.com/Rue0612/ruvi-terminal"
+publish = false
+
+[dependencies]
+# Reads the screen. Only `src/screen.rs` uses it, and its code that starts
+# programs stays unused.
+alacritty_terminal = { version = "0.26", default-features = false }
+rustix = { version = "1.1", features = ["process", "pty", "stdio", "termios"] }
+serde_json = "1.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+# Clippy's stricter best practices (same policy as Ruvi, AGENTS.md rule 11).
+pedantic = { level = "warn", priority = -1 }
+# This crate is a binary, not a published library.
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+# Function length limit (AGENTS.md rule 9); the threshold is in clippy.toml.
+too_many_lines = "warn"
+# Forbid bare `allow` attributes and prefer `#[expect]` (AGENTS.md rule 11).
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
