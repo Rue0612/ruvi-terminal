@@ -28,6 +28,9 @@ const MAX_WAITING: usize = 64;
 /// Texts that wait until the program reads what came before them.
 const MAX_UNREAD: usize = 16;
 
+/// Time that a program gets to read one part of the keys before the next. Longer
+/// than Vim waits for the rest of a key (100 ms).
+const PART_PAUSE: Duration = Duration::from_millis(120);
 /// Time between two looks at whether the program ended.
 const LOOK_AGAIN: Duration = Duration::from_millis(5);
 
@@ -56,7 +59,7 @@ pub enum Pause {
 #[derive(Debug)]
 pub struct Program {
     child: Child,
-    input: SyncSender<Vec<u8>>,
+    input: SyncSender<Vec<Vec<u8>>>,
     unread: Arc<AtomicUsize>,
     output: Receiver<Vec<u8>>,
 }
@@ -106,24 +109,26 @@ impl Program {
         })
     }
 
-    /// Sends `bytes` as if they were typed, without waiting until the program
-    /// reads them. `false` when too much waits already.
+    /// Sends `parts` as if they were typed, with a pause between them, and
+    /// without waiting until the program reads them. `false` when too much
+    /// waits already.
     #[must_use]
-    pub fn send(&self, bytes: Vec<u8>) -> bool {
-        if bytes.is_empty() {
+    pub fn send(&self, parts: Vec<Vec<u8>>) -> bool {
+        if parts.iter().all(Vec::is_empty) {
             return true;
         }
         self.unread.fetch_add(1, Ordering::SeqCst);
-        let sent = self.input.try_send(bytes).is_ok();
+        let sent = self.input.try_send(parts).is_ok();
         if !sent {
             self.unread.fetch_sub(1, Ordering::SeqCst);
         }
         sent
     }
 
-    /// Whether the terminal is full of keys that the program doesn't read.
+    /// Whether keys are still on their way: the pauses take time, or the
+    /// terminal is full of what the program doesn't read.
     #[must_use]
-    pub fn is_stuck(&self) -> bool {
+    pub fn is_sending(&self) -> bool {
         self.unread.load(Ordering::SeqCst) > 0
     }
 
@@ -146,7 +151,7 @@ impl Program {
                 Ok(bytes) => {
                     let (found, answer) = read(&bytes);
                     // One that ended or reads nothing needs no answer.
-                    let _ = self.send(answer);
+                    let _ = self.send(vec![answer]);
                     if found {
                         return Pause::Found;
                     }
@@ -220,12 +225,17 @@ fn read_all(mut terminal: File) -> Receiver<Vec<u8>> {
 
 /// Writes to `terminal` in a thread of its own: a program that reads nothing
 /// holds that thread and nobody else.
-fn write_all(mut terminal: File, unread: Arc<AtomicUsize>) -> SyncSender<Vec<u8>> {
-    let (input, texts) = sync_channel::<Vec<u8>>(MAX_UNREAD);
+fn write_all(mut terminal: File, unread: Arc<AtomicUsize>) -> SyncSender<Vec<Vec<u8>>> {
+    let (input, texts) = sync_channel::<Vec<Vec<u8>>>(MAX_UNREAD);
     std::thread::spawn(move || {
-        for text in texts {
-            if terminal.write_all(&text).is_err() {
-                break;
+        for parts in texts {
+            for (index, part) in parts.iter().enumerate() {
+                if index > 0 {
+                    std::thread::sleep(PART_PAUSE);
+                }
+                if terminal.write_all(part).is_err() {
+                    return;
+                }
             }
             unread.fetch_sub(1, Ordering::SeqCst);
         }

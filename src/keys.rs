@@ -4,15 +4,17 @@
 pub const MAX_KEYS_LEN: usize = 4096;
 const ESC: u8 = 0x1b;
 
-/// The bytes that a terminal sends for `keys`. `app_cursor` is whether the
+/// The bytes that a terminal sends for `keys`, in a new part after each `Esc`:
+/// together with the next key it would mean `Alt`. `app_cursor` is whether the
 /// program asked for the other form of the arrows.
 ///
 /// # Errors
 /// The name in angle brackets that is no key.
-pub fn bytes_of(keys: &str, app_cursor: bool) -> Result<Vec<u8>, String> {
+pub fn bytes_of(keys: &str, app_cursor: bool) -> Result<Vec<Vec<u8>>, String> {
     if keys.len() > MAX_KEYS_LEN {
         return Err(format!("keys can have up to {MAX_KEYS_LEN} bytes"));
     }
+    let mut parts = Vec::new();
     let mut bytes = Vec::new();
     let mut rest = keys;
     while let Some(ch) = rest.chars().next() {
@@ -21,7 +23,11 @@ pub fn bytes_of(keys: &str, app_cursor: bool) -> Result<Vec<u8>, String> {
             let name = &rest[1..end];
             let key = named(name, app_cursor)
                 .ok_or_else(|| format!("<{name}> is no key; write <lt> for the character <"))?;
+            let is_escape = key.ends_with(&[ESC]);
             bytes.extend(key);
+            if is_escape {
+                parts.push(std::mem::take(&mut bytes));
+            }
             rest = &rest[end + 1..];
         } else {
             let mut utf8 = [0; 4];
@@ -29,7 +35,10 @@ pub fn bytes_of(keys: &str, app_cursor: bool) -> Result<Vec<u8>, String> {
             rest = &rest[ch.len_utf8()..];
         }
     }
-    Ok(bytes)
+    if !bytes.is_empty() {
+        parts.push(bytes);
+    }
+    Ok(parts)
 }
 
 /// The key called `name`, with its modifiers in front (`C-`, `A-`, `S-`).
@@ -141,7 +150,7 @@ mod tests {
     use super::*;
 
     fn sent(keys: &str) -> String {
-        String::from_utf8(bytes_of(keys, false).unwrap()).unwrap()
+        String::from_utf8(bytes_of(keys, false).unwrap().concat()).unwrap()
     }
 
     #[test]
@@ -157,8 +166,15 @@ mod tests {
     }
 
     #[test]
+    fn a_new_part_starts_after_escape_only() {
+        let parts = bytes_of("a<Esc>:w<Up><A-x><Esc>", false).unwrap();
+        assert_eq!(parts, [&b"a\x1b"[..], b":w\x1b[A\x1bx\x1b"]);
+        assert_eq!(bytes_of("", false).unwrap(), Vec::<Vec<u8>>::new());
+    }
+
+    #[test]
     fn arrows_follow_the_program() {
-        assert_eq!(bytes_of("<Up>", true).unwrap(), b"\x1bOA");
+        assert_eq!(bytes_of("<Up>", true).unwrap().concat(), b"\x1bOA");
         assert_eq!(sent("<Up><PageDown><F5>"), "\x1b[A\x1b[6~\x1b[15~");
     }
 
