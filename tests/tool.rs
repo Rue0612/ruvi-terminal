@@ -46,7 +46,7 @@ impl Drop for Project {
 }
 
 fn said(tool: &mut Tool, arguments: &Value) -> String {
-    tool.call(arguments).unwrap()
+    tool.call(arguments).unwrap().text
 }
 
 #[test]
@@ -66,6 +66,37 @@ fn an_agent_opens_presses_sees_and_closes() {
     );
     assert_eq!(said(&mut tool, &json!({"action": "close"})), "Closed.");
     assert!(tool.call(&json!({"action": "screen"})).is_err());
+}
+
+/// Often the only sign of what is selected.
+#[test]
+fn a_change_of_background_alone_is_told() {
+    let menu = "printf '\\033[7mone\\033[0m\\r\\ntwo'; read -r x; \
+                printf '\\033[Hone\\r\\n\\033[7mtwo\\033[0m'; read -r end";
+    let project = Project::new("menu", &[("menu", menu)]);
+    let mut tool = project.tool();
+    let screen = said(&mut tool, &json!({"action": "open", "program": "menu"}));
+    assert!(screen.contains("\nBackground: inverse 1:1-3\n"), "{screen}");
+    let changes = said(&mut tool, &json!({"action": "keys", "keys": "<CR>"}));
+    assert!(
+        changes.contains("\nBackground: inverse 2:1-3\n"),
+        "{changes}"
+    );
+}
+
+#[test]
+fn a_picture_is_asked_for_with_what_the_screen_shows() {
+    let title = "printf '\\033]0;title\\007\\033[31mred'; read -r end";
+    let project = Project::new("picture", &[("red", title)]);
+    let mut tool = project.tool();
+    let picture = json!({"action": "picture"});
+    assert!(tool.call(&picture).is_err());
+    said(&mut tool, &json!({"action": "open", "program": "red"}));
+    let answer = tool.call(&picture).unwrap();
+    assert_eq!(answer.text, "The screen as the user sees it.");
+    let to_draw = answer.picture.unwrap();
+    assert!(to_draw.contains("\u{1b}[0;31mred"), "{to_draw:?}");
+    assert!(!to_draw.contains("title"));
 }
 
 #[test]
@@ -210,7 +241,10 @@ fn a_wrong_call_says_what_is_wrong() {
     let project = Project::new("wrong", &[]);
     let mut tool = project.tool();
     let cases = [
-        (json!({}), "`action` is open, keys, screen or close"),
+        (
+            json!({}),
+            "`action` is open, keys, screen, picture or close",
+        ),
         (json!({"action": "open"}), "open needs `program`"),
         (
             json!({"action": "open", "program": 1}),

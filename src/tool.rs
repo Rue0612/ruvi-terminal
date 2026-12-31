@@ -1,4 +1,5 @@
-//! What an agent can do: open a program, press keys, see the screen, close it.
+//! What an agent can do: open a program, press keys, see the screen as text or
+//! as a picture, close it.
 
 use std::ffi::OsStr;
 use std::fmt::Write as _;
@@ -9,6 +10,7 @@ use serde_json::Value;
 
 use crate::built;
 use crate::keys::bytes_of;
+use crate::mcp::Answer;
 use crate::program::{Pause, Program, Size};
 use crate::screen::Screen;
 
@@ -30,6 +32,11 @@ const REST_LIMIT: Duration = Duration::from_secs(1);
 /// Longest wait for how a program ended, once its terminal is closed.
 const END_LIMIT: Duration = Duration::from_secs(1);
 
+/// Said with a picture.
+const PICTURE_TEXT: &str = "The screen as the user sees it.";
+/// Longest list of where the background differs. A plain screen needs a third.
+const MAX_BACKGROUNDS_LEN: usize = 400;
+
 /// The programs of one agent. Only one is open at a time.
 #[derive(Debug)]
 pub struct Tool {
@@ -47,6 +54,8 @@ struct Session {
     screen: Screen,
     /// The rows that the agent knows.
     seen: Vec<String>,
+    /// Where the background differs, as the agent knows it.
+    seen_backgrounds: Vec<String>,
 }
 
 /// How a wait ended.
@@ -77,18 +86,18 @@ impl Tool {
         }
     }
 
-    /// Does what `arguments` ask, and says what the agent gets to read.
+    /// Does what `arguments` ask, and gives what the agent gets.
     ///
     /// # Errors
     /// What is wrong with the call, for the agent.
-    pub fn call(&mut self, arguments: &Value) -> Result<String, String> {
+    pub fn call(&mut self, arguments: &Value) -> Result<Answer, String> {
         let action = text(arguments, "action")?.unwrap_or_default();
         let takes: &[&str] = match action {
             "open" => &["program", "args", "wait_for"],
             "keys" => &["keys", "wait_for"],
-            "screen" => &["wait_for"],
+            "screen" | "picture" => &["wait_for"],
             "close" => &[],
-            _ => return Err("`action` is open, keys, screen or close".to_owned()),
+            _ => return Err("`action` is open, keys, screen, picture or close".to_owned()),
         };
         let given = arguments.as_object().into_iter().flat_map(|all| all.keys());
         for name in given {
@@ -97,14 +106,24 @@ impl Tool {
             }
         }
         let wait_for = text(arguments, "wait_for")?.filter(|text| !text.is_empty());
-        match action {
+        let mut picture = None;
+        let text = match action {
             "open" => self.open(arguments, wait_for),
             "keys" => self.keys(arguments, wait_for),
             "screen" => Ok(self.session()?.look(wait_for)),
+            "picture" => {
+                let session = self.session()?;
+                let wait = session.wait(wait_for, false);
+                picture = Some(session.screen.redraw());
+                Ok((session.head(wait, wait_for) + PICTURE_TEXT, wait))
+            }
             _ => {
                 self.session()?;
                 self.open = None;
-                return Ok("Closed.".to_owned());
+                return Ok(Answer {
+                    text: "Closed.".to_owned(),
+                    picture,
+                });
             }
         }
         .map(|(answer, wait)| {
@@ -112,7 +131,8 @@ impl Tool {
                 self.open = None;
             }
             answer
-        })
+        })?;
+        Ok(Answer { text, picture })
     }
 
     fn open(
@@ -133,6 +153,7 @@ impl Tool {
             program,
             screen: Screen::new(SIZE),
             seen: Vec::new(),
+            seen_backgrounds: Vec::new(),
         });
         let wait = session.wait(wait_for, true);
         Ok((session.answer(wait, wait_for, Show::Whole), wait))
@@ -236,8 +257,8 @@ impl Session {
         }
     }
 
-    /// The screen as the agent reads it, after what it has to know.
-    fn answer(&mut self, wait: Wait, wait_for: Option<&str>, show: Show) -> String {
+    /// What the agent has to know before it sees the screen.
+    fn head(&mut self, wait: Wait, wait_for: Option<&str>) -> String {
         let mut answer = String::new();
         match (wait, wait_for) {
             (Wait::Ended, _) => {
@@ -256,6 +277,12 @@ impl Session {
         if wait != Wait::Ended && self.program.is_sending() {
             answer.push_str("The program didn't get all keys yet.\n");
         }
+        answer
+    }
+
+    /// The screen as the agent reads it, after what it has to know.
+    fn answer(&mut self, wait: Wait, wait_for: Option<&str>, show: Show) -> String {
+        let mut answer = self.head(wait, wait_for);
         let rows = self.screen.rows();
         let whole = show == Show::Whole || wait == Wait::Ended;
         let mut is_empty = true;
@@ -278,6 +305,11 @@ impl Session {
             });
         }
         self.seen = rows;
+        let backgrounds = self.screen.backgrounds();
+        if whole || backgrounds != self.seen_backgrounds {
+            answer.push_str(&backgrounds_line(&backgrounds));
+        }
+        self.seen_backgrounds = backgrounds;
         if wait != Wait::Ended {
             let _ = match self.screen.cursor() {
                 Some((row, col)) => write!(answer, "Cursor: row {}, column {}", row + 1, col + 1),
@@ -286,6 +318,19 @@ impl Session {
         }
         answer.truncate(answer.trim_end().len());
         answer
+    }
+}
+
+/// The line that says where the background differs, or nothing.
+fn backgrounds_line(backgrounds: &[String]) -> String {
+    if backgrounds.is_empty() {
+        return String::new();
+    }
+    let all = backgrounds.join(", ");
+    // It is all ASCII.
+    match all.get(..MAX_BACKGROUNDS_LEN) {
+        Some(start) => format!("Background: {start}… and more\n"),
+        None => format!("Background: {all}\n"),
     }
 }
 

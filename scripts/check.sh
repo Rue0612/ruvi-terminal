@@ -107,6 +107,14 @@ step "Rustdoc"
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked --document-private-items
 
 step "Tests"
+if command -v Xvfb >/dev/null 2>&1 && command -v alacritty >/dev/null 2>&1 &&
+  command -v ffmpeg >/dev/null 2>&1; then
+  export RUVI_REQUIRE_ALL_TESTS=1
+else
+  note_missing_tool \
+    "Xvfb, Alacritty or ffmpeg, so no picture is tested" \
+    "install them with your system's package manager"
+fi
 cargo test --locked
 
 step "MSRV check"

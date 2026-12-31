@@ -3,7 +3,7 @@
 #   [plugin.ruvi-harness.config.tools.terminal]
 #   url     = "https://github.com/Rue0612/ruvi-terminal"
 #   version = "0.1"
-#   allow   = ["terminal", "run-project"]
+#   allow   = ["terminal", "run-project", "picture"]
 #
 # `ruvi --sync` downloads this release's executable, checks it against
 # SHA256SUMS and pins it in packages.lock (ruvi decision 0025). The release
@@ -22,9 +22,9 @@ x86_64-linux = "ruvi-terminal-x86_64-linux"
 name = "terminal"
 description = """
 Tries a program with a screen that this project builds, in a terminal of 100 columns and 28 rows.
-Build it first. `open` starts it and `screen` shows it, as `row|text` without the empty rows. `keys` presses keys and shows only the rows that changed. `close` ends it, and so does opening another or the end of your turn.
+Build it first. `open` starts it and `screen` shows it, as `row|text` without the empty rows, and where the background differs, as `rows:columns`. `keys` presses keys and shows only the rows that changed. `picture` shows it as the user sees it, with their font and colors: take one to judge the look, never to find your way, since each costs as much as a full screen of text. `close` ends it, and so does opening another or the end of your turn.
 Set `wait_for` whenever you know what comes next: without it, the answer comes once the screen rests for a moment."""
-needs = ["terminal", "run-project"]
+needs = ["terminal", "run-project", "picture"]
 
 [tool.input_schema]
 type = "object"
@@ -33,7 +33,7 @@ additionalProperties = false
 
 [tool.input_schema.properties.action]
 type = "string"
-enum = ["open", "keys", "screen", "close"]
+enum = ["open", "keys", "screen", "picture", "close"]
 
 [tool.input_schema.properties.program]
 type = "string"
@@ -50,4 +50,4 @@ description = "keys: as in Vim, such as `ihello<Esc>:w<CR>`, `<C-w>`, `<S-Tab>`,
 
 [tool.input_schema.properties.wait_for]
 type = "string"
-description = "open, keys, screen: answer once this text is in a row, or after 30 seconds"
+description = "open, keys, screen, picture: answer once this text is in a row, or after 30 seconds"

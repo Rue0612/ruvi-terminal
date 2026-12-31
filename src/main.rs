@@ -2,10 +2,11 @@
 
 use std::ffi::OsString;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use ruvi_terminal::mcp;
+use ruvi_terminal::picture::{PICTURE, SHOW, draw, show};
 use ruvi_terminal::program::{INSIDE, become_program};
 use ruvi_terminal::tool::Tool;
 
@@ -22,6 +23,16 @@ fn main() -> ExitCode {
     match args.split_first() {
         Some((first, rest)) if first == INSIDE => {
             eprintln!("{}: {}", env!("CARGO_PKG_NAME"), become_program(rest));
+        }
+        Some((first, [])) if first == PICTURE => match draw_picture() {
+            Ok(()) => return ExitCode::SUCCESS,
+            // The harness passes it on to the agent.
+            Err(why) => eprintln!("{why}"),
+        },
+        Some((first, [dir])) if first == SHOW => {
+            if let Err(err) = show(Path::new(dir)) {
+                eprintln!("{}: {err}", env!("CARGO_PKG_NAME"));
+            }
         }
         Some((first, _)) if first == "--version" => {
             println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
@@ -46,6 +57,10 @@ fn serve_agent() -> io::Result<()> {
     let mut tool = Tool::new(std::env::current_exe()?, built);
     mcp::serve(io::stdin().lock(), io::stdout().lock(), |arguments| {
         tool.call(arguments)
-            .map(|text| mcp::Answer { text, photo: None })
     })
+}
+
+fn draw_picture() -> Result<(), String> {
+    let launcher = std::env::current_exe().map_err(|err| err.to_string())?;
+    draw(&launcher, io::stdin().lock(), io::stdout().lock())
 }

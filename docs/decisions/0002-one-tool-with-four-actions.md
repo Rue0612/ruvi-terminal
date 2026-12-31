@@ -15,7 +15,7 @@ Accepted, 2026-12-30
 **Why:** over ten steps the changed rows cost about 1,400 tokens, and whole screens 3,500. A quiet screen alone doesn't say that a program is done, and only the agent knows what should come next.
 
 **Limits:**
-- Text says nothing of colors or of what is selected. A picture comes later.
+- Text said nothing of colors or of what is selected. [0003](./0003-a-picture-is-a-print-of-the-users-terminal.md) adds both.
 - The system keeps about 64 KiB of keys for a program. Only beyond that is it known that the program doesn't read them.
 - A program of a workspace that builds for another target, in a directory of its own, isn't found.
 

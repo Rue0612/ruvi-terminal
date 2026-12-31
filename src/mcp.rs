@@ -8,13 +8,16 @@ use serde_json::{Value, json};
 
 const METHOD_NOT_FOUND: i32 = -32601;
 const PARSE_ERROR: i32 = -32700;
+/// Names what the harness lets this program draw (its decision 0120).
+const PICTURE_URI: &str = "ruvi-harness:picture";
 
 /// What a call answers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Answer {
     pub text: String,
-    /// A PNG in base64.
-    pub photo: Option<String>,
+    /// What this program is to draw, once the harness starts it in the sandbox
+    /// for pictures ([`crate::picture`]).
+    pub picture: Option<String>,
 }
 
 /// Answers each call of `input` with what `call` makes of its arguments.
@@ -54,11 +57,18 @@ fn reply_to(
     let arguments = message.pointer("/params/arguments");
     let (answer, failed) = match call(arguments.unwrap_or(&Value::Null)) {
         Ok(answer) => (answer, false),
-        Err(text) => (Answer { text, photo: None }, true),
+        Err(text) => (
+            Answer {
+                text,
+                picture: None,
+            },
+            true,
+        ),
     };
     let mut content = vec![json!({ "type": "text", "text": answer.text })];
-    if let Some(data) = answer.photo {
-        content.push(json!({ "type": "image", "mimeType": "image/png", "data": data }));
+    if let Some(text) = answer.picture {
+        let resource = json!({ "uri": PICTURE_URI, "text": text });
+        content.push(json!({ "type": "resource", "resource": resource }));
     }
     json!({
         "jsonrpc": "2.0",
@@ -81,7 +91,7 @@ mod tests {
             match arguments["say"].as_str() {
                 Some(text) => Ok(Answer {
                     text: text.to_owned(),
-                    photo: Some("iVBORw0KGgo=".to_owned()),
+                    picture: Some("drawn".to_owned()),
                 }),
                 None => Err("nothing to say".to_owned()),
             }
@@ -100,7 +110,7 @@ mod tests {
             replies(r#"{"id":7,"method":"tools/call","params":{"arguments":{"say":"a\nb"}}}"#);
         assert_eq!(said[0]["id"], 7);
         assert_eq!(said[0]["result"]["content"][0]["text"], "a\nb");
-        assert_eq!(said[0]["result"]["content"][1]["mimeType"], "image/png");
+        assert_eq!(said[0]["result"]["content"][1]["resource"]["text"], "drawn");
         assert_eq!(said[0]["result"]["isError"], false);
     }
 
