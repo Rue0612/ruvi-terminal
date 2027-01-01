@@ -21,7 +21,9 @@ Read `README.md`, `ruvi-sidecar.toml` and `docs/decisions/` before changing an a
 
 - Security comes first. For any other design decision, recommend an option and wait. Ask one question at a time.
 - Record decisions in `docs/decisions/`.
-- Fix bugs by testing hypotheses, and add a regression test.
+- Fix bugs by testing hypotheses, and add a regression test. No workarounds: fix the cause where it lives. If only a workaround is possible, say so and ask first.
+- Say what a change does to a security rule, looser or stricter, before anybody merges it.
+- Everything in the repository is in English.
 - Show a screenshot of every UI change before opening its PR. Put the screenshots in the PR description. Screenshots in a PR, captions included, are always in English.
 - Sign every commit. Hand over a PR only when CI is green.
 
